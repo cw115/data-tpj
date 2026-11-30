@@ -1,0 +1,5 @@
+﻿Initial_ssthresh,Loss_Rate,Tahoe_Avg_Cwnd,Reno_Avg_Cwnd,Avg_Cwnd_Diff,Reno_Improvement_%,Tahoe_Total_Sum,Reno_Total_Sum,Tahoe_Loss_Events,Reno_Loss_Events
+16,0,21.1,21.1,0.0,0.0,422.0,422.0,0.0,0.0
+16,5,14.52,15.54,1.02,7.02,290.37,310.8,1.23,1.23
+16,8,12.5,13.68,1.18,9.44,250.1,273.64,1.73,1.73
+16,15,7.72,9.06,1.34,17.36,154.47,181.19,3.33,3.33
