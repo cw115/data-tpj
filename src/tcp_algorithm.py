@@ -5,7 +5,7 @@ import pandas as pd
 class TCPCongestionControlSimulator:
     def __init__(self, algorithm="Tahoe", initial_ssthresh=16, loss_rate=5, seed=None):
         self.algorithm = algorithm
-        self.ssthresh = float(initial_ssthresh)
+        self.ssthresh = max(2.0, float(initial_ssthresh))
         self.cwnd = 1.0
         self.loss_rate = loss_rate  # 패킷 손실률 (%)
         self.rng = random.Random(seed)

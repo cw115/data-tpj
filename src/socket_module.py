@@ -4,14 +4,23 @@ import socket
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 import pandas as pd
-from tcp_algorithm import TCPCongestionControlSimulator
+
+try:
+    from tcp_algorithm import TCPCongestionControlSimulator
+except ModuleNotFoundError:
+    from src.tcp_algorithm import TCPCongestionControlSimulator
+
+_SRC_DIR = Path(__file__).resolve().parent
+_ROOT_DIR = _SRC_DIR.parent
+_RESULTS_DIR = _ROOT_DIR / "results"
 
 
 def default_network_impairment(loss_rate: float, rtt_ms: float, rng: random.Random = None) -> dict:
     """
     패킷 손실률(0~20%)과 RTT(0~500ms)를 기준으로 가상 네트워크 장애를 주입합니다.
-    app.py의 inject_network_impairment와 동일한 반환 규격을 유지합니다.
+    app.py의 장애 주입 함수와 동일한 반환 규격을 유지합니다.
     """
     rand_gen = rng if rng is not None else random
     clamped_loss = max(0.0, min(20.0, float(loss_rate)))
@@ -53,10 +62,11 @@ class PacketSocketCommunicator:
         else:
             imp = default_network_impairment(loss_rate=loss_rate, rtt_ms=rtt_ms, rng=self.rng)
 
+        clamped_fallback_rtt = max(0.0, min(500.0, float(rtt_ms)))
         is_dropped = bool(imp.get("is_dropped", False))
-        delay_sec = max(0.0, float(imp.get("delay_sec", max(0.0, float(rtt_ms)) / 1000.0)))
-        applied_loss = float(imp.get("applied_loss", loss_rate))
-        applied_rtt_ms = float(imp.get("applied_rtt_ms", rtt_ms))
+        delay_sec = max(0.0, float(imp.get("delay_sec", clamped_fallback_rtt / 1000.0)))
+        applied_loss = float(imp.get("applied_loss", max(0.0, min(20.0, float(loss_rate)))))
+        applied_rtt_ms = float(imp.get("applied_rtt_ms", clamped_fallback_rtt))
 
         return {
             "is_dropped": is_dropped,
@@ -83,10 +93,10 @@ class PacketSocketCommunicator:
                         "RECV (RX)", "DATA", seq, f"from {sender_addr[0]}:{sender_addr[1]}"
                     )
 
-                    one_way_delay = max(0.0, float(rtt_ms) / 1000.0) / 2.0
-                    if impairment_fn is not None:
-                        imp = impairment_fn(loss_rate=0.0, rtt_ms=rtt_ms)
-                        one_way_delay = max(0.0, float(imp.get("delay_sec", rtt_ms / 1000.0))) / 2.0
+                    imp = self._apply_impairment(
+                        loss_rate=0.0, rtt_ms=rtt_ms, impairment_fn=impairment_fn
+                    )
+                    one_way_delay = imp["delay_sec"] / 2.0
 
                     if one_way_delay > 0 and not self._stop_event.is_set():
                         time.sleep(one_way_delay)
@@ -133,13 +143,10 @@ class PacketSocketCommunicator:
         송신자(Sender) UDP 소켓:
         현재 Cwnd 크기(count)만큼 패킷을 전송하면서 가상 장애 주입(손실/지연) 및 ACK 수신을 처리합니다.
         """
-        imp_preview = self._apply_impairment(
-            loss_rate=loss_rate, rtt_ms=rtt_ms, impairment_fn=impairment_fn
-        )
-        effective_delay_sec = imp_preview["delay_sec"]
+        base_delay_sec = max(0.0, min(500.0, float(rtt_ms))) / 1000.0
 
         tx_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        tx_sock.settimeout(max(0.5, effective_delay_sec * 2.5 + 0.2))
+        tx_sock.settimeout(max(0.5, base_delay_sec * 2.5 + 0.2))
 
         pkt_stats = {
             "sent": 0,
@@ -167,6 +174,10 @@ class PacketSocketCommunicator:
                     continue
 
                 delay_sec = imp["delay_sec"]
+                expected_timeout = max(0.5, delay_sec * 2.5 + 0.2)
+                if tx_sock.gettimeout() != expected_timeout:
+                    tx_sock.settimeout(expected_timeout)
+
                 if delay_sec > 0:
                     send_delay = delay_sec / 2.0
                     time.sleep(send_delay)
@@ -204,13 +215,18 @@ class PacketSocketCommunicator:
 
     def save_dump_log(self, filepath="packet_dump.log"):
         """패킷 덤프 내역을 .log 파일로 누락 없이 저장"""
-        with open(filepath, "w", encoding="utf-8") as f:
+        target = Path(filepath)
+        if not target.is_absolute():
+            target = _RESULTS_DIR / target
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        with open(target, "w", encoding="utf-8") as f:
             f.write(
                 f"=== TCP Socket Packet Dump (Total Events: {len(self.packet_dumps)}) ===\n"
             )
             for line in self.packet_dumps:
                 f.write(line + "\n")
-        return filepath
+        return str(target)
 
 
 class CwndDataCollectorAndAnalyzer:
@@ -276,10 +292,15 @@ class CwndDataCollectorAndAnalyzer:
         if filepath is None:
             algo = df["Algorithm"].iloc[0]
             tag = run_tag or datetime.now().strftime("%Y%m%d_%H%M%S")
-            filepath = f"cwnd_data_{algo}_{tag}.csv"
+            target = _RESULTS_DIR / f"cwnd_data_{algo}_{tag}.csv"
+        else:
+            target = Path(filepath)
+            if not target.is_absolute():
+                target = _RESULTS_DIR / target
 
-        df.to_csv(filepath, index=False, encoding="utf-8-sig")
-        return filepath
+        target.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(target, index=False, encoding="utf-8-sig")
+        return str(target)
 
     def analyze(self):
         """수집된 데이터를 기반으로 정량 통계 분석 결과 반환"""

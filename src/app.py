@@ -1,10 +1,20 @@
-# python -m streamlit run app.py
+# python -m streamlit run src/app.py
 
 import random
+import sys
 import time
+from pathlib import Path
 import pandas as pd
 import streamlit as st
-from socket_module import run_socket_simulation
+
+_SRC_DIR = str(Path(__file__).resolve().parent)
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+try:
+    from socket_module import run_socket_simulation
+except ModuleNotFoundError:
+    from src.socket_module import run_socket_simulation
 
 
 # 기본 화면 ----
@@ -124,7 +134,6 @@ run_clicked = st.button("시뮬레이션 실행")
 
 # 실행 및 재실행 상태 관리 ----
 if run_clicked:
-    # 이전 결과와 오류 초기화
     st.session_state["simulation_result"] = None
     st.session_state["simulation_error"] = None
 
@@ -155,7 +164,6 @@ if run_clicked:
             if not records:
                 raise ValueError("시뮬레이션 결과 데이터가 없습니다.")
 
-            # 실행 조건과 결과를 함께 저장
             st.session_state["simulation_result"] = {
                 "settings": settings.copy(),
                 "result": result,
@@ -184,7 +192,6 @@ if saved is not None:
     result = saved["result"]
     records = saved["records"]
 
-    # 설정 변경 시 이전 실행 결과임을 안내
     if settings != used:
         st.warning(
             "설정이 변경되었습니다. 아래는 이전 실행 결과입니다. "
@@ -211,7 +218,6 @@ if saved is not None:
     st.subheader("Cwnd / ssthresh 변화 그래프")
     chart = st.empty()
 
-    # 새 실행에서만 그래프를 라운드별로 재생
     if run_clicked:
         for i, packet_info in enumerate(records):
             status_box.info(
@@ -232,8 +238,6 @@ if saved is not None:
 
             time.sleep(max(0.02, min(0.25, packet_info["DelaySec"])))
     else:
-        # 설정 변경 등으로 화면이 다시 실행되어도
-        # 저장된 결과를 유지하고 소켓은 재호출하지 않음
         chart.line_chart(
             graph_df,
             x_label="Round",
@@ -287,21 +291,9 @@ if saved is not None:
         f"{analysis['Actual_Channel_Loss(%)']}%",
     )
 
-    st.write(
-        "혼잡 제어 손실 이벤트 수:",
-        analysis["Loss_Event_Count"],
-    )
-
-    st.write(
-        "지연 패킷 수:",
-        analysis["Total_Delayed_Packets"],
-    )
-
-    st.write(
-        "누적 송신 측 지연 시간:",
-        analysis["Total_Delay_Sec"],
-        "초",
-    )
+    st.write(f"혼잡 제어 손실 이벤트 수: {analysis['Loss_Event_Count']}")
+    st.write(f"지연 패킷 수: {analysis['Total_Delayed_Packets']}")
+    st.write(f"누적 송신 측 지연 시간: {analysis['Total_Delay_Sec']} 초")
 
     st.caption(
         "집계 손실률(Actual_Channel_Loss(%))은 송수신 시도 기준 표본 손실률이며, "
@@ -313,7 +305,7 @@ if saved is not None:
 
     packet_dumps = result["packet_dumps"]
 
-    st.write("총 패킷 기록 수:", len(packet_dumps))
+    st.write(f"총 패킷 기록 수: {len(packet_dumps)}")
 
     with st.expander("패킷 송수신 로그 보기"):
         st.code("\n".join(packet_dumps), language="text")
